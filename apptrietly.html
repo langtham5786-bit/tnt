@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Trình Tạo Ảnh Triết Lý 1:1</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <!-- Babel for JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        body {
+            font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+            background-color: #f3f4f6;
+        }
+        .file-upload-label:hover {
+            border-color: #3b82f6;
+            background-color: #eff6ff;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // Hàm hỗ trợ vẽ Text lên Canvas với khả năng nhận diện dấu * để tô màu
+        const renderTextOnCanvas = (ctx, text, canvasWidth, canvasHeight) => {
+            const maxWidth = canvasWidth - 120; // Padding 60px mỗi bên
+            const fontSize = 48;
+            const lineHeight = fontSize * 1.5;
+            const normalFont = `500 ${fontSize}px system-ui, -apple-system, sans-serif`;
+            const boldFont = `700 ${fontSize}px system-ui, -apple-system, sans-serif`;
+            const highlightColor = '#F2C94C'; // Màu vàng gold
+
+            // 1. Phân tích chuỗi text để tách các phần được bọc bởi dấu *
+            const chunks = text.split(/(\*.*?\*)/g);
+            let words = [];
+            chunks.forEach(chunk => {
+                if (!chunk) return;
+                const isHighlight = chunk.startsWith('*') && chunk.endsWith('*');
+                const content = isHighlight ? chunk.slice(1, -1) : chunk;
+                
+                // Tách theo khoảng trắng nhưng giữ lại khoảng trắng như một phần tử để ngắt dòng chuẩn xác
+                const tokens = content.match(/\S+|\s+/g) || [];
+                tokens.forEach(t => {
+                    words.push({ text: t, isHighlight });
+                });
+            });
+
+            // 2. Tính toán và gói văn bản thành các dòng (Text wrapping)
+            let lines = [];
+            let currentLine = [];
+            let currentLineWidth = 0;
+
+            words.forEach(w => {
+                ctx.font = w.isHighlight ? boldFont : normalFont;
+                const wWidth = ctx.measureText(w.text).width;
+
+                if (w.text.trim() !== '' && currentLineWidth + wWidth > maxWidth && currentLine.length > 0) {
+                    lines.push({ elements: currentLine, width: currentLineWidth });
+                    currentLine = [w];
+                    currentLineWidth = wWidth;
+                } else {
+                    currentLine.push(w);
+                    currentLineWidth += wWidth;
+                }
+            });
+            
+            if (currentLine.length > 0) {
+                // Xóa khoảng trắng thừa ở cuối dòng cuối cùng
+                while(currentLine.length > 0 && currentLine[currentLine.length-1].text.trim() === '') {
+                    const removed = currentLine.pop();
+                    ctx.font = removed.isHighlight ? boldFont : normalFont;
+                    currentLineWidth -= ctx.measureText(removed.text).width;
+                }
+                if (currentLine.length > 0) {
+                    lines.push({ elements: currentLine, width: currentLineWidth });
+                }
+            }
+
+            // 3. Vẽ văn bản (Căn giữa ngang, Căn dưới theo trục dọc)
+            const totalTextHeight = lines.length * lineHeight;
+            let currentY = canvasHeight - 80 - totalTextHeight + (lineHeight / 2); // Padding dưới 80px
+
+            lines.forEach(line => {
+                let startX = (canvasWidth - line.width) / 2; // Căn giữa
+                line.elements.forEach(w => {
+                    ctx.font = w.isHighlight ? boldFont : normalFont;
+                    ctx.fillStyle = w.isHighlight ? highlightColor : '#FFFFFF';
+                    
+                    // Thêm bóng đổ nhẹ để chữ dễ đọc hơn trên nền ảnh
+                    ctx.shadowColor = 'rgba(0,0,0,0.8)';
+                    ctx.shadowBlur = 8;
+                    ctx.shadowOffsetX = 2;
+                    ctx.shadowOffsetY = 2;
+                    
+                    ctx.fillText(w.text, startX, currentY);
+                    startX += ctx.measureText(w.text).width;
+                });
+                currentY += lineHeight;
+            });
+        };
+
+        const App = () => {
+            const MAX_ITEMS = 5;
+            const [items, setItems] = useState([
+                { id: Date.now(), file: null, previewUrl: '', quote: '', topic: '', isGeneratingQuote: false }
+            ]);
+            const [results, setResults] = useState([]);
+            const [isGenerating, setIsGenerating] = useState(false);
+            const [globalTopic, setGlobalTopic] = useState('');
+            const [isGeneratingBulk, setIsGeneratingBulk] = useState(false);
+
+            // Cập nhật icon Lucide sau khi render
+            useEffect(() => {
+                lucide.createIcons();
+            }, [items, results, isGeneratingBulk]);
+
+            const handleAddItem = () => {
+                if (items.length < MAX_ITEMS) {
+                    setItems([...items, { id: Date.now(), file: null, previewUrl: '', quote: '', topic: '', isGeneratingQuote: false }]);
+                }
+            };
+
+            const handleRemoveItem = (id) => {
+                setItems(items.filter(item => item.id !== id));
+            };
+
+            const handleImageUpload = (id, e) => {
+                const file = e.target.files[0];
+                if (file) {
+                    const previewUrl = URL.createObjectURL(file);
+                    setItems(items.map(item => 
+                        item.id === id ? { ...item, file, previewUrl } : item
+                    ));
+                }
+            };
+
+            const handleQuoteChange = (id, text) => {
+                setItems(items.map(item => 
+                    item.id === id ? { ...item, quote: text } : item
+                ));
+            };
+
+            const handleTopicChange = (id, text) => {
+                setItems(items.map(item => 
+                    item.id === id ? { ...item, topic: text } : item
+                ));
+            };
+
+            const handleBulkImageUpload = (e) => {
+                const files = Array.from(e.target.files);
+                if (files.length === 0) return;
+
+                setItems(prevItems => {
+                    // Lọc giữ lại các khung đã có dữ liệu
+                    const currentValid = prevItems.filter(item => item.previewUrl || item.quote);
+                    let result = [...currentValid];
+                    
+                    // Thêm các ảnh mới upload vào
+                    for (let i = 0; i < files.length; i++) {
+                        if (result.length < MAX_ITEMS) {
+                            result.push({
+                                id: Date.now() + i,
+                                file: files[i],
+                                previewUrl: URL.createObjectURL(files[i]),
+                                quote: '',
+                                topic: '',
+                                isGeneratingQuote: false
+                            });
+                        }
+                    }
+                    return result.length > 0 ? result : [{ id: Date.now(), file: null, previewUrl: '', quote: '', topic: '', isGeneratingQuote: false }];
+                });
+            };
+
+            const generateBulkQuotes = async () => {
+                if (!globalTopic.trim() || items.length === 0) return;
+                
+                // Hiển thị trạng thái đang tải cho tất cả các khung
+                setItems(prev => prev.map(item => ({ ...item, isGeneratingQuote: true })));
+                setIsGeneratingBulk(true);
+
+                const count = items.length;
+                const apiKey = "AIzaSyA-1FllXl5eHPwgdoMveXl3PPyXMgRyWGM"; 
+                const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+                
+                // Yêu cầu AI trả về mảng JSON chứa các câu nói
+                const prompt = `Viết ${count} câu nói triết lý, sâu sắc hoặc châm biếm KHÁC NHAU về chủ đề: "${globalTopic}".\nYêu cầu mỗi câu:\n- Ngắn gọn (15-35 từ).\n- Bọc các từ khóa quan trọng bằng dấu * (ví dụ: *tiền bạc*).\nTrả về JSON theo định dạng { "quotes": ["câu 1", "câu 2", ...] }`;
+
+                try {
+                    let attempt = 0;
+                    const delays = [1000, 2000, 4000, 8000, 16000];
+                    let response;
+                    
+                    while (attempt < 5) {
+                        try {
+                            response = await fetch(url, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                    contents: [{ parts: [{ text: prompt }] }],
+                                    generationConfig: {
+                                        responseMimeType: "application/json",
+                                        responseSchema: {
+                                            type: "OBJECT",
+                                            properties: {
+                                                quotes: {
+                                                    type: "ARRAY",
+                                                    items: { type: "STRING" }
+                                                }
+                                            }
+                                        }
+                                    }
+                                })
+                            });
+                            if (response.ok) break;
+                        } catch (e) {
+                            console.warn("Đang thử lại kết nối AI...", e);
+                        }
+                        if (attempt < 4) await new Promise(r => setTimeout(r, delays[attempt]));
+                        attempt++;
+                    }
+
+                    if (!response || !response.ok) throw new Error("API calls failed after retries");
+
+                    const data = await response.json();
+                    const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+                    const resultJson = JSON.parse(text);
+                    const quotes = resultJson.quotes || [];
+
+                    // Gán các câu nói vào từng item
+                    setItems(prev => prev.map((item, idx) => ({
+                        ...item,
+                        quote: quotes[idx] ? quotes[idx].replace(/^"|"$/g, '') : item.quote,
+                        isGeneratingQuote: false
+                    })));
+                } catch (error) {
+                    console.error("Bulk AI Error:", error);
+                    alert("Không thể tạo hàng loạt lúc này. Vui lòng thử lại.");
+                    setItems(prev => prev.map(item => ({ ...item, isGeneratingQuote: false })));
+                } finally {
+                    setIsGeneratingBulk(false);
+                }
+            };
+
+            const generateQuoteFromAI = async (id, topic) => {
+                if (!topic.trim()) return;
+
+                // Cập nhật trạng thái đang tải cho item hiện tại
+                setItems(prevItems => prevItems.map(item =>
+                    item.id === id ? { ...item, isGeneratingQuote: true } : item
+                ));
+
+                const apiKey = "AIzaSyA-1FllXl5eHPwgdoMveXl3PPyXMgRyWGM"; 
+                const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+                const prompt = `Viết một câu nói triết lý, sâu sắc hoặc châm biếm thật hay và ngắn gọn về chủ đề: "${topic}".\nYêu cầu:\n- Ngắn gọn, súc tích (khoảng 15 - 35 từ).\n- Bọc các từ khóa quan trọng hoặc đắt giá bằng dấu * để làm nổi bật (ví dụ: *tiền bạc*, *hạnh phúc*, *chứng khoán*).\n- Trả về duy nhất nội dung câu nói, không giải thích gì thêm, không dùng dấu ngoặc kép bọc toàn bộ câu.`;
+
+                try {
+                    let attempt = 0;
+                    const delays = [1000, 2000, 4000, 8000, 16000];
+                    let response;
+                    
+                    // Thử gọi API với chiến lược Exponential Backoff
+                    while (attempt < 5) {
+                        try {
+                            response = await fetch(url, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                    contents: [{ parts: [{ text: prompt }] }]
+                                })
+                            });
+                            if (response.ok) break;
+                        } catch (e) {
+                            console.warn("Đang thử lại kết nối AI...", e);
+                        }
+                        if (attempt < 4) await new Promise(r => setTimeout(r, delays[attempt]));
+                        attempt++;
+                    }
+
+                    if (!response || !response.ok) throw new Error("API calls failed after retries");
+
+                    const data = await response.json();
+                    const text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "";
+
+                    setItems(prevItems => prevItems.map(item =>
+                        item.id === id ? { ...item, quote: text.replace(/^"|"$/g, ''), isGeneratingQuote: false } : item
+                    ));
+                } catch (error) {
+                    console.error("AI Error:", error);
+                    alert("Không thể kết nối với AI lúc này. Vui lòng tự nhập câu nói hoặc thử lại sau.");
+                    setItems(prevItems => prevItems.map(item =>
+                        item.id === id ? { ...item, isGeneratingQuote: false } : item
+                    ));
+                }
+            };
+
+            const processSingleImage = (item) => {
+                return new Promise((resolve) => {
+                    if (!item.previewUrl) {
+                        resolve(null);
+                        return;
+                    }
+
+                    const canvas = document.createElement('canvas');
+                    const canvasSize = 1080; // Độ phân giải đầu ra cao
+                    canvas.width = canvasSize;
+                    canvas.height = canvasSize;
+                    const ctx = canvas.getContext('2d');
+
+                    const img = new Image();
+                    img.crossOrigin = "Anonymous";
+                    img.onload = () => {
+                        // 1. Tính toán cắt ảnh theo tỷ lệ 1:1 (Cover)
+                        const scale = Math.max(canvasSize / img.width, canvasSize / img.height);
+                        const w = img.width * scale;
+                        const h = img.height * scale;
+                        const x = (canvasSize - w) / 2;
+                        const y = (canvasSize - h) / 2;
+
+                        // Vẽ ảnh gốc đã resize & crop
+                        ctx.drawImage(img, x, y, w, h);
+
+                        // 2. Vẽ dải Gradient tối màu ở dưới đáy (chiếm khoảng 50% ảnh)
+                        const gradient = ctx.createLinearGradient(0, canvasSize * 0.4, 0, canvasSize);
+                        gradient.addColorStop(0, 'rgba(0,0,0,0)');
+                        gradient.addColorStop(0.5, 'rgba(0,0,0,0.7)');
+                        gradient.addColorStop(1, 'rgba(0,0,0,0.95)');
+                        ctx.fillStyle = gradient;
+                        ctx.fillRect(0, 0, canvasSize, canvasSize);
+
+                        // 3. Vẽ văn bản
+                        if (item.quote.trim() !== '') {
+                            renderTextOnCanvas(ctx, item.quote, canvasSize, canvasSize);
+                        }
+
+                        resolve({
+                            id: item.id,
+                            dataUrl: canvas.toDataURL('image/jpeg', 0.9)
+                        });
+                    };
+                    img.onerror = () => resolve(null);
+                    img.src = item.previewUrl;
+                });
+            };
+
+            const handleGenerate = async () => {
+                const validItems = items.filter(item => item.previewUrl);
+                if (validItems.length === 0) {
+                    alert('Vui lòng tải lên ít nhất một ảnh.');
+                    return;
+                }
+
+                setIsGenerating(true);
+                setResults([]);
+
+                const generatedImages = [];
+                for (const item of validItems) {
+                    const result = await processSingleImage(item);
+                    if (result) {
+                        generatedImages.push(result);
+                    }
+                }
+
+                setResults(generatedImages);
+                setIsGenerating(false);
+                
+                // Cuộn xuống xem kết quả
+                setTimeout(() => {
+                    document.getElementById('results-section').scrollIntoView({ behavior: 'smooth' });
+                }, 100);
+            };
+
+            const downloadImage = (dataUrl, index) => {
+                const link = document.createElement('a');
+                link.download = `anh-triet-ly-${index + 1}.jpg`;
+                link.href = dataUrl;
+                link.click();
+            };
+
+            return (
+                <div className="min-h-screen pb-20">
+                    <header className="bg-white shadow-sm sticky top-0 z-10">
+                        <div className="max-w-5xl mx-auto px-4 py-4 flex items-center justify-between">
+                            <div className="flex items-center space-x-2">
+                                <i data-lucide="image" className="text-blue-600 w-8 h-8"></i>
+                                <h1 className="text-xl font-bold text-gray-800">Trình Tạo Ảnh Triết Lý</h1>
+                            </div>
+                            <div className="text-sm text-gray-500 hidden sm:block">
+                                Hỗ trợ tối đa {MAX_ITEMS} ảnh (1:1)
+                            </div>
+                        </div>
+                    </header>
+
+                    <main className="max-w-5xl mx-auto px-4 mt-8">
+                        {/* Hướng dẫn */}
+                        <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 mb-8 flex items-start space-x-3 text-sm text-blue-800">
+                            <i data-lucide="info" className="w-5 h-5 flex-shrink-0 mt-0.5 text-blue-500"></i>
+                            <div>
+                                <p className="font-semibold mb-1">Cách sử dụng:</p>
+                                <ul className="list-disc list-inside space-y-1">
+                                    <li><b>Tạo hàng loạt:</b> Sử dụng bảng "Thao Tác Hàng Loạt" bên dưới để tải nhiều ảnh và tạo nhiều câu nói cùng lúc.</li>
+                                    <li><b>Tạo riêng lẻ:</b> Dùng ô "Nhập chủ đề" ở từng khung ảnh để AI viết cho ảnh đó.</li>
+                                    <li>Chỉnh sửa câu nói nếu cần. Để <b>tô màu vàng</b> cho một từ, hãy bọc từ đó bằng dấu sao (Ví dụ: Nhiều người lao vào <b>*chứng khoán*</b>).</li>
+                                </ul>
+                            </div>
+                        </div>
+
+                        {/* Bảng thao tác hàng loạt */}
+                        <div className="bg-white border border-gray-200 rounded-2xl p-5 mb-8 shadow-sm relative overflow-hidden">
+                            <div className="absolute top-0 left-0 w-1 h-full bg-gradient-to-b from-purple-500 to-blue-500"></div>
+                            <h3 className="text-lg font-bold text-gray-800 mb-4 flex items-center">
+                                <i data-lucide="zap" className="w-5 h-5 mr-2 text-yellow-500"></i>
+                                Thao Tác Nhanh (Hàng Loạt)
+                            </h3>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-2">1. Chọn nhiều ảnh cùng lúc (Tối đa 5)</label>
+                                    <input 
+                                        type="file" 
+                                        multiple 
+                                        accept="image/*" 
+                                        onChange={handleBulkImageUpload}
+                                        className="block w-full text-sm text-gray-500
+                                            file:mr-4 file:py-2.5 file:px-4
+                                            file:rounded-xl file:border-0
+                                            file:text-sm file:font-semibold
+                                            file:bg-blue-50 file:text-blue-700
+                                            hover:file:bg-blue-100 cursor-pointer border border-gray-200 rounded-xl"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-2">2. AI viết câu nói cho toàn bộ ảnh</label>
+                                    <div className="flex gap-2">
+                                        <input 
+                                            type="text" 
+                                            value={globalTopic}
+                                            onChange={(e) => setGlobalTopic(e.target.value)}
+                                            placeholder="Nhập chủ đề chung..."
+                                            className="flex-grow p-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-purple-500 outline-none text-sm"
+                                        />
+                                        <button 
+                                            onClick={generateBulkQuotes}
+                                            disabled={isGeneratingBulk || !globalTopic.trim() || items.length === 0}
+                                            className={`flex items-center px-4 py-2.5 rounded-xl font-medium transition-all whitespace-nowrap text-sm shadow-sm ${
+                                                isGeneratingBulk || !globalTopic.trim()
+                                                ? 'bg-gray-100 text-gray-400 cursor-not-allowed border border-gray-200'
+                                                : 'bg-purple-100 text-purple-700 hover:bg-purple-200 border border-purple-200'
+                                            }`}
+                                        >
+                                            {isGeneratingBulk ? (
+                                                <i data-lucide="loader-2" className="w-4 h-4 mr-2 animate-spin"></i>
+                                            ) : (
+                                                <i data-lucide="sparkles" className="w-4 h-4 mr-2"></i>
+                                            )}
+                                            {isGeneratingBulk ? 'Đang viết...' : `Viết ${items.length} Câu`}
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Danh sách các Item */}
+                        <div className="space-y-6">
+                            {items.map((item, index) => (
+                                <div key={item.id} className="bg-white rounded-2xl shadow-sm border border-gray-200 p-5 transition-all">
+                                    <div className="flex justify-between items-center mb-4">
+                                        <h3 className="font-bold text-gray-700">Ảnh {index + 1}</h3>
+                                        {items.length > 1 && (
+                                            <button 
+                                                onClick={() => handleRemoveItem(item.id)}
+                                                className="text-red-500 hover:bg-red-50 p-2 rounded-lg transition-colors"
+                                                title="Xóa ảnh này"
+                                            >
+                                                <i data-lucide="trash-2" className="w-5 h-5"></i>
+                                            </button>
+                                        )}
+                                    </div>
+                                    
+                                    <div className="grid grid-cols-1 md:grid-cols-5 gap-6">
+                                        {/* Upload Cột */}
+                                        <div className="md:col-span-2">
+                                            {item.previewUrl ? (
+                                                <div className="relative aspect-square rounded-xl overflow-hidden group bg-gray-100 border border-gray-200">
+                                                    <img src={item.previewUrl} alt="Preview" className="w-full h-full object-cover" />
+                                                    <label className="absolute inset-0 bg-black/50 flex flex-col items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer">
+                                                        <i data-lucide="upload" className="w-8 h-8 mb-2"></i>
+                                                        <span className="text-sm font-medium">Thay đổi ảnh</span>
+                                                        <input type="file" className="hidden" accept="image/*" onChange={(e) => handleImageUpload(item.id, e)} />
+                                                    </label>
+                                                </div>
+                                            ) : (
+                                                <label className="file-upload-label flex flex-col items-center justify-center w-full aspect-square border-2 border-dashed border-gray-300 rounded-xl cursor-pointer transition-colors bg-gray-50">
+                                                    <div className="flex flex-col items-center justify-center pt-5 pb-6 text-gray-500">
+                                                        <i data-lucide="image-plus" className="w-10 h-10 mb-3 text-gray-400"></i>
+                                                        <p className="mb-2 text-sm font-semibold text-gray-700">Nhấn để tải ảnh lên</p>
+                                                        <p className="text-xs">PNG, JPG</p>
+                                                    </div>
+                                                    <input type="file" className="hidden" accept="image/*" onChange={(e) => handleImageUpload(item.id, e)} />
+                                                </label>
+                                            )}
+                                        </div>
+
+                                        {/* Text & AI Cột */}
+                                        <div className="md:col-span-3 flex flex-col space-y-4">
+                                            {/* AI Generator */}
+                                            <div>
+                                                <label className="block text-sm font-medium text-gray-700 mb-2">1. Nhập chủ đề để AI tự nghĩ câu nói (Tùy chọn)</label>
+                                                <div className="flex gap-2">
+                                                    <input 
+                                                        type="text" 
+                                                        value={item.topic || ''}
+                                                        onChange={(e) => handleTopicChange(item.id, e.target.value)}
+                                                        placeholder="VD: Chứng khoán, Khởi nghiệp, Tình yêu..."
+                                                        className="flex-grow p-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-gray-800"
+                                                    />
+                                                    <button 
+                                                        onClick={() => generateQuoteFromAI(item.id, item.topic)}
+                                                        disabled={item.isGeneratingQuote || !item.topic || !item.topic.trim()}
+                                                        className={`flex items-center px-4 py-2 rounded-xl font-medium transition-all whitespace-nowrap ${
+                                                            item.isGeneratingQuote || !item.topic || !item.topic.trim()
+                                                            ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                                                            : 'bg-purple-100 text-purple-700 hover:bg-purple-200 border border-purple-200 shadow-sm'
+                                                        }`}
+                                                    >
+                                                        {item.isGeneratingQuote ? (
+                                                            <i data-lucide="loader-2" className="w-5 h-5 mr-2 animate-spin"></i>
+                                                        ) : (
+                                                            <i data-lucide="sparkles" className="w-5 h-5 mr-2"></i>
+                                                        )}
+                                                        {item.isGeneratingQuote ? 'Đang viết...' : 'AI Viết'}
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            {/* Manual Quote */}
+                                            <div className="flex flex-col flex-grow">
+                                                <label className="block text-sm font-medium text-gray-700 mb-2">2. Câu nói / Trích dẫn (Chỉnh sửa hoặc tự nhập)</label>
+                                                <textarea 
+                                                    value={item.quote}
+                                                    onChange={(e) => handleQuoteChange(item.id, e.target.value)}
+                                                    className="w-full flex-grow p-4 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none resize-none text-gray-800"
+                                                    placeholder="VD: Nhiều người lao vào *chứng khoán*, *crypto*, *cổ phiếu* như *đánh bạc*..."
+                                                ></textarea>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+
+                        {/* Các nút hành động */}
+                        <div className="mt-8 flex flex-col sm:flex-row items-center justify-between gap-4">
+                            <button 
+                                onClick={handleAddItem}
+                                disabled={items.length >= MAX_ITEMS}
+                                className={`flex items-center px-5 py-3 rounded-xl font-medium transition-all ${
+                                    items.length >= MAX_ITEMS 
+                                    ? 'bg-gray-100 text-gray-400 cursor-not-allowed' 
+                                    : 'bg-white border-2 border-blue-500 text-blue-600 hover:bg-blue-50 shadow-sm'
+                                }`}
+                            >
+                                <i data-lucide="plus" className="w-5 h-5 mr-2"></i>
+                                Thêm khung ảnh ({items.length}/{MAX_ITEMS})
+                            </button>
+
+                            <button 
+                                onClick={handleGenerate}
+                                disabled={isGenerating || !items.some(i => i.previewUrl)}
+                                className={`flex items-center px-8 py-3 rounded-xl font-bold shadow-md transition-all ${
+                                    isGenerating || !items.some(i => i.previewUrl)
+                                    ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
+                                    : 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white hover:from-blue-700 hover:to-indigo-700 hover:shadow-lg transform hover:-translate-y-0.5'
+                                }`}
+                            >
+                                {isGenerating ? (
+                                    <>
+                                        <i data-lucide="loader-2" className="w-5 h-5 mr-2 animate-spin"></i>
+                                        Đang xử lý...
+                                    </>
+                                ) : (
+                                    <>
+                                        <i data-lucide="wand-2" className="w-5 h-5 mr-2"></i>
+                                        Tạo Ảnh ({items.filter(i => i.previewUrl).length})
+                                    </>
+                                )}
+                            </button>
+                        </div>
+
+                        {/* Kết quả hiển thị */}
+                        {results.length > 0 && (
+                            <div id="results-section" className="mt-16 pt-8 border-t border-gray-200">
+                                <h2 className="text-2xl font-bold text-gray-800 mb-8 flex items-center">
+                                    <i data-lucide="check-circle-2" className="w-7 h-7 mr-3 text-green-500"></i>
+                                    Kết Quả Của Bạn
+                                </h2>
+                                
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8">
+                                    {results.map((result, index) => (
+                                        <div key={result.id} className="bg-white p-3 rounded-2xl shadow-md border border-gray-100 group">
+                                            <div className="relative rounded-xl overflow-hidden aspect-square border border-gray-200">
+                                                <img src={result.dataUrl} alt={`Kết quả ${index + 1}`} className="w-full h-full object-cover" />
+                                            </div>
+                                            <div className="mt-4 flex justify-center">
+                                                <button 
+                                                    onClick={() => downloadImage(result.dataUrl, index)}
+                                                    className="flex items-center justify-center w-full py-2.5 bg-gray-900 text-white rounded-lg hover:bg-gray-800 transition-colors font-medium"
+                                                >
+                                                    <i data-lucide="download" className="w-4 h-4 mr-2"></i>
+                                                    Tải Ảnh {index + 1}
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                    </main>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
